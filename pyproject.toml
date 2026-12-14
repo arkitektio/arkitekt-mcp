@@ -1,0 +1,77 @@
+[project]
+name = "arkitekt-mcp"
+dynamic = ["version"]
+description = "an MCP server that lets an agent read an Arkitekt deployment: GraphQL, images, exports, with a read-only login"
+authors = [{ name = "jhnnsrs", email = "jhnnsrs@gmail.com" }]
+requires-python = ">=3.11"
+readme = "README.md"
+license = "MIT"
+dependencies = [
+    "arkitekt>=19.5",
+    "arkitekt-spec>=14.6",
+    "fakts>=6.10",
+    "koil>=3.4",
+    "rath>=4.2",
+    "mikro>=15.30",
+    "mcp>=2.3,<3",
+    "numpy>=2",
+    "pillow>=11",
+    "tifffile>=2025.1",
+]
+
+[project.scripts]
+arkitekt-mcp = "arkitekt_mcp.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.5",
+    "pytest-asyncio>=0.26",
+    "python-semantic-release>=9.21.0",
+    "ruff==0.17.6",
+    "basedpyright==1.40.2",
+]
+
+[tool.hatch.build.targets.sdist]
+include = ["arkitekt_mcp"]
+
+[tool.hatch.build.targets.wheel]
+include = ["arkitekt_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.semantic_release]
+# A first release is 0.1.0, not 1.0.0.
+allow_zero_version = true
+build_command = """
+    python -m pip install 'uv>=0.7.12'
+    export SETUPTOOLS_SCM_PRETEND_VERSION="$NEW_VERSION"
+    uv build
+"""
+
+[tool.semantic_release.branches.main]
+match = "main"
+prerelease = false
+
+[tool.semantic_release.branches.next]
+match = "next"
+prerelease = true
+prerelease_token = "rc"
+
+[tool.semantic_release.changelog]
+exclude_commit_patterns = [
+    '^chore(?:\([^)]*\))?: ',
+    '^ci(?:\([^)]*\))?: ',
+    '^build(?:\([^)]*\))?: ',
+    '^style(?:\([^)]*\))?: ',
+    '^test(?:\([^)]*\))?: ',
+    '^Merge ',
+]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "0.0.0"
