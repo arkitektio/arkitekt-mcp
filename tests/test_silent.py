@@ -27,6 +27,12 @@ def test_plan_scales_level0_pixels_and_reduces_to_cyx() -> None:
     assert read.selection == ([2, 0], 4, 10, slice(0, 500), slice(100, 300))
     data = np.zeros((2, 500, 200))
     assert render.reduce(data, read).shape == (2, 500, 200)
+    # Planes are channels 2 and 0: each takes its own channel's colour, untinted ones the palette.
+    display = [[0, 255, 0, 255], None, [255, 0, 0, 255]]
+    colors, sources = render.channel_colors(2, [2, 0], display)
+    assert colors == ["#ff0000", "#00ff00"]
+    assert sources == ["display", "display"]
+    assert render.channel_colors(1, [1], display)[1] == ["palette"]
 
     projected = render.plan(
         ["z", "y", "x", "c"],

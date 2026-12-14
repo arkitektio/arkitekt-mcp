@@ -20,6 +20,32 @@ def palette(count: int) -> list[str]:
     return PALETTES.get(count) or [CYCLE[i % len(CYCLE)] for i in range(count)]
 
 
+def channel_colors(
+    count: int, drawn: Sequence[int] | None, display: Sequence[Sequence[int] | None]
+) -> tuple[list[str], list[str]]:
+    """Each plane's colour and where it came from: its channel's display colour, else the palette.
+
+    ``drawn`` are the channel indices behind the planes (``None``: no channel axis drawn).
+    ``display`` is RGBA per channel of the dataset, ``None`` for a channel without a tint.
+    """
+    fallback = palette(count)
+    channels = list(drawn) if drawn is not None else ([0] if len(display) == 1 else [])
+    colors, sources = [], []
+    for i in range(count):
+        tint = (
+            display[channels[i]]
+            if i < len(channels) and channels[i] < len(display)
+            else None
+        )
+        if tint is None:
+            colors.append(fallback[i])
+            sources.append("palette")
+        else:
+            colors.append("#{:02x}{:02x}{:02x}".format(*tint[:3]))
+            sources.append("display")
+    return colors, sources
+
+
 def rgb(color: str) -> np.ndarray:
     value = color.lstrip("#")
     return (

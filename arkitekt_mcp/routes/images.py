@@ -6,6 +6,7 @@ coarsest pyramid level that still fills ``max_size`` is read, never more than a 
 
 import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -23,6 +24,14 @@ from arkitekt_mcp import render
 from arkitekt_mcp.clients import MikroRead
 from arkitekt_mcp.connection import Connection
 from arkitekt_mcp.routes import Route
+
+logger = logging.getLogger(__name__)
+
+DISPLAY_COLORS = """
+query DisplayColors($id: ID!) {
+  arrayDataset(id: $id) { fullLens { displayColors } }
+}
+"""
 
 RENDER_CAP = 64_000_000
 """Most elements a render reads."""
@@ -46,6 +55,13 @@ class Read:
         self.plan = plan
         self.names = names
         self.types = types
+
+    def drawn_channels(self) -> list[int] | None:
+        """The channel indices behind the planes; ``None`` when no channel axis is drawn."""
+        if "CHANNEL" not in self.types:
+            return None
+        chosen = self.plan.selection[self.types.index("CHANNEL")]
+        return chosen if isinstance(chosen, list) else None
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -140,18 +156,40 @@ async def fetch(mikro: MikroRead, read: Read) -> np.ndarray:
     return await asyncio.to_thread(load)
 
 
-def _picture(
-    planes: np.ndarray, mode: str, colors: list[str] | None
+async def display_colors(mikro: MikroRead, dataset_id: str) -> list[list[int] | None]:
+    """The dataset's display colour per channel (RGBA); empty if the server has none."""
+    try:
+        result = await mikro.rath.aquery(DISPLAY_COLORS, {"id": dataset_id})
+        lens = result.data["arrayDataset"]["fullLens"]
+    except Exception as error:  # noqa: BLE001 - an older server: the palette it is
+        logger.warning("No display colours for %s: %s", dataset_id, error)
+        return []
+    return list(lens["displayColors"]) if lens else []
+
+
+async def _picture(
+    mikro: MikroRead,
+    read: Read,
+    planes: np.ndarray,
+    mode: str,
+    colors: list[str] | None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     windows = [render.limits(p) for p in planes]
     if mode == "grid" and len(planes) > 1:
         return render.grid(list(planes), windows), {"windows": windows, "mode": "grid"}
-    used = colors or render.palette(len(planes))
-    if len(used) != len(planes):
-        raise ValueError(f"{len(planes)} channels but {len(used)} colors.")
+    if colors is not None:
+        if len(colors) != len(planes):
+            raise ValueError(f"{len(planes)} channels but {len(colors)} colors.")
+        used, sources = list(colors), ["given"] * len(colors)
+    else:
+        display = await display_colors(mikro, str(read.dataset.id))
+        used, sources = render.channel_colors(
+            len(planes), read.drawn_channels(), display
+        )
     return render.composite(list(planes), windows, used), {
         "windows": windows,
         "colors": used,
+        "color_sources": sources,
         "mode": "composite",
     }
 
@@ -170,8 +208,8 @@ class ImagesRoute(Route):
                 "other SPACE axes (z) default to their middle, others (t) to 0. index={axis: i} picks a "
                 "plane, project=[axis] max-projects, crop={axis: [start, stop]} cuts y/x; all in level-0 "
                 "pixels. channels picks channels; mode 'composite' colours them, 'grid' shows each in grey. "
-                "The coarsest pyramid level that fills max_size is read. Colours are this tool's own "
-                "palette unless given, not the dataset's display settings."
+                "The coarsest pyramid level that fills max_size is read. Each channel takes the "
+                "dataset's display colour (its default display), else a palette; colors overrides."
             ),
             annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
             structured_output=False,
@@ -200,7 +238,7 @@ class ImagesRoute(Route):
                 crop=crop,
             )
             planes = render.reduce(await fetch(mikro, read), read.plan)
-            picture, how = _picture(planes, mode, colors)
+            picture, how = await _picture(mikro, read, planes, mode, colors)
             shown = render.fit(picture, max_size)
             info = (
                 read.describe()
@@ -273,7 +311,7 @@ class ImagesRoute(Route):
             elif format == "npy":
                 np.save(path, planes)
             else:
-                picture, how = _picture(planes, mode, colors)
+                picture, how = await _picture(mikro, read, planes, mode, colors)
                 path.write_bytes(render.png(picture))
                 info |= how
             return json.dumps({"path": str(path.resolve())} | info, default=str)
